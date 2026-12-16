@@ -638,6 +638,17 @@
             font-style: italic;
         }
     </style>
+    
+/* Iridescent liquid cursor effect */
+#liquid-cursor {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 99999;
+}
+
 </head>
 <body>
 
@@ -1288,122 +1299,148 @@ const JBDsLinks = {
 }
 </style>
 
-<canvas id="scienceSmoke"></canvas>
 
 <script>
 (() => {
-    const canvas = document.getElementById("scienceSmoke");
-    if (!canvas) return;
+  // Avoid the effect on touch-only devices
+  if (!window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    return;
+  }
 
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    return;
+  }
 
-    // Disable on touch-based devices
-    if (window.matchMedia("(hover: none)").matches) {
-        canvas.remove();
-        return;
+  const canvas = document.createElement("canvas");
+  canvas.id = "liquid-cursor";
+  document.body.appendChild(canvas);
+
+  const ctx = canvas.getContext("2d");
+  let width, height, dpr;
+  let points = [];
+  let mouse = { x: -100, y: -100 };
+  let active = false;
+  let animationId;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth;
+    height = window.innerHeight;
+
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    canvas.style.width = width + "px";
+    canvas.style.height = height + "px";
+
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  resize();
+  window.addEventListener("resize", resize);
+
+  window.addEventListener("pointermove", (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+    active = true;
+
+    const last = points[points.length - 1];
+
+    if (!last || Math.hypot(mouse.x - last.x, mouse.y - last.y) > 2) {
+      points.push({
+        x: mouse.x,
+        y: mouse.y,
+        time: performance.now()
+      });
     }
 
-    let particles = [];
-    const MAX_PARTICLES = 180;
-    let lastX = 0;
-    let lastY = 0;
-    let hasMoved = false;
+    if (points.length > 90) points.shift();
+  });
 
-    function resize() {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  window.addEventListener("pointerleave", () => {
+    active = false;
+  });
 
-        canvas.width = innerWidth * dpr;
-        canvas.height = innerHeight * dpr;
+  function draw(now) {
+    ctx.clearRect(0, 0, width, height);
 
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    // Remove old trail points
+    points = points.filter(p => now - p.time < 1000);
+
+    if (points.length > 2) {
+      const strands = [
+        { offset: 0, width: 3.0, opacity: 0.32 },
+        { offset: 3, width: 1.8, opacity: 0.55 },
+        { offset: -3, width: 1.5, opacity: 0.45 }
+      ];
+
+      strands.forEach((strand, strandIndex) => {
+        ctx.save();
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        ctx.shadowBlur = 13;
+        ctx.shadowColor = "rgba(180, 150, 255, 0.5)";
+        ctx.lineWidth = strand.width;
+
+        for (let i = 1; i < points.length - 1; i++) {
+          const p0 = points[i - 1];
+          const p1 = points[i];
+          const p2 = points[i + 1];
+
+          const age = now - p1.time;
+          const fade = Math.max(0, 1 - age / 1000);
+          const progress = i / points.length;
+
+          const dx = p2.x - p0.x;
+          const dy = p2.y - p0.y;
+          const length = Math.hypot(dx, dy) || 1;
+
+          const wave = Math.sin(i * 0.22 + now * 0.002 + strandIndex) * 3;
+          const ox = (-dy / length) * (strand.offset + wave);
+          const oy = (dx / length) * (strand.offset + wave);
+
+          const startX = p0.x + ox;
+          const startY = p0.y + oy;
+          const endX = p1.x + ox;
+          const endY = p1.y + oy;
+
+          const hue = (190 + progress * 190 + now * 0.025) % 360;
+
+          ctx.globalAlpha = fade * progress * strand.opacity;
+          ctx.strokeStyle = `hsl(${hue}, 95%, 72%)`;
+
+          ctx.beginPath();
+          ctx.moveTo(startX, startY);
+          ctx.quadraticCurveTo(
+            endX, endY,
+            (endX + p2.x + ox) / 2,
+            (endY + p2.y + oy) / 2
+          );
+          ctx.stroke();
+        }
+
+        ctx.restore();
+      });
     }
 
-    resize();
-    window.addEventListener("resize", resize);
-
-    window.addEventListener("mousemove", (e) => {
-        if (!hasMoved) {
-            lastX = e.clientX;
-            lastY = e.clientY;
-            hasMoved = true;
-        }
-
-        const distance = Math.hypot(
-            e.clientX - lastX,
-            e.clientY - lastY
-        );
-
-        if (distance < 5) return;
-
-        const count = Math.min(3, Math.floor(distance / 5));
-
-        for (let i = 0; i < count; i++) {
-            if (particles.length >= MAX_PARTICLES) break;
-
-            particles.push({
-                x: e.clientX + (Math.random() - 0.5) * 8,
-                y: e.clientY + (Math.random() - 0.5) * 8,
-                size: Math.random() * 9 + 7,
-                alpha: Math.random() * 0.12 + 0.07,
-                vx: (Math.random() - 0.5) * 0.8,
-                vy: -Math.random() * 0.7 - 0.2,
-                growth: Math.random() * 0.3 + 0.15,
-                life: 1
-            });
-        }
-
-        lastX = e.clientX;
-        lastY = e.clientY;
-    });
-
-    function animate() {
-        ctx.clearRect(0, 0, innerWidth, innerHeight);
-
-        for (let i = particles.length - 1; i >= 0; i--) {
-            const p = particles[i];
-
-            p.x += p.vx;
-            p.y += p.vy;
-            p.size += p.growth;
-            p.life -= 0.018;
-
-            const alpha = Math.max(0, p.alpha * p.life);
-
-            const gradient = ctx.createRadialGradient(
-                p.x, p.y, 0,
-                p.x, p.y, p.size
-            );
-
-            gradient.addColorStop(
-                0, `rgba(190,220,255,${alpha})`
-            );
-            gradient.addColorStop(
-                0.5, `rgba(100,170,230,${alpha * 0.35})`
-            );
-            gradient.addColorStop(
-                1, "rgba(100,170,230,0)"
-            );
-
-            ctx.fillStyle = gradient;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-            ctx.fill();
-
-            if (p.life <= 0) {
-                particles.splice(i, 1);
-            }
-        }
-
-        requestAnimationFrame(animate);
+    // Keep the animation running while the trail fades
+    if (points.length > 0) {
+      animationId = requestAnimationFrame(draw);
+    } else {
+      animationId = null;
     }
+  }
 
-    animate();
+  function startAnimation() {
+    if (!animationId) {
+      animationId = requestAnimationFrame(draw);
+    }
+  }
+
+  window.addEventListener("pointermove", startAnimation);
+
 })();
 </script>
-<!-- END SCIENCE HUB SMOKE EFFECT -->
-</body>
-</html>
+
 
  </body>
 </html><script>
